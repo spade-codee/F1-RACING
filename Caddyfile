@@ -1,0 +1,47 @@
+# Automatic HTTPS. Caddy obtains and renews the certificate on its own; there
+# is no certbot step and no cron job.
+
+{$DOMAIN} {
+	email {$ACME_EMAIL}
+
+	encode zstd gzip
+
+	# The API is proxied on the same origin as the app, so the browser never
+	# makes a cross-origin request and there is no CORS preflight anywhere.
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			# A 50,000-race Monte Carlo is started as a background job and
+			# polled, so no single request should ever run long. This is a
+			# generous ceiling, not an expected duration.
+			transport http {
+				response_header_timeout 120s
+			}
+		}
+	}
+
+	handle /docs* {
+		reverse_proxy backend:8000
+	}
+	handle /openapi.json {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output file /data/access.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}

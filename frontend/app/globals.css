@@ -1,0 +1,183 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==========================================================================
+   Race Intelligence -- instrument panel base styles
+   ========================================================================== */
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    /* Grid pitch used by the background lattice and several layouts. */
+    --grid: 32px;
+  }
+
+  * {
+    @apply border-rule;
+  }
+
+  html,
+  body {
+    @apply bg-void text-ink;
+    font-feature-settings: "cv01", "cv03", "ss01";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    /* A faint engineering lattice. Two hairline gradients rather than an image:
+       zero bytes, resolution-independent, and it survives any zoom level. */
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.016) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.016) 1px, transparent 1px);
+    background-size: var(--grid) var(--grid);
+  }
+
+  /* Numerals must never shift width as they change -- a lap time that jitters
+     is unreadable at a glance. */
+  .tabular,
+  input[type="number"] {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  ::selection {
+    @apply bg-signal text-void;
+  }
+
+  /* Focus is a hi-vis ring, matching the accent's role as the interactive
+     channel. Never removed, only restyled. */
+  :focus-visible {
+    outline: 1px solid theme("colors.signal");
+    outline-offset: 1px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-void;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-rule-strong;
+    border-radius: 0;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-ink-ghost;
+  }
+  ::-webkit-scrollbar-corner {
+    @apply bg-void;
+  }
+}
+
+@layer components {
+  /* --- Micro label: the silkscreen voice of the whole interface ---------- */
+  .label-micro {
+    @apply font-display text-micro uppercase tracking-[0.14em] text-ink-faint;
+  }
+  .label-tiny {
+    @apply font-display text-tiny uppercase tracking-[0.11em] text-ink-faint;
+  }
+
+  /* --- Panels ------------------------------------------------------------ */
+  .panel {
+    @apply border border-rule bg-panel;
+  }
+  .panel-raised {
+    @apply border border-rule bg-raised;
+  }
+
+  /* Section header bar that sits flush inside a panel. */
+  .panel-head {
+    @apply flex items-center justify-between gap-3 border-b border-rule px-3 py-2;
+  }
+
+  /* --- Data readout ------------------------------------------------------ */
+  .readout {
+    @apply font-mono tabular text-ink;
+  }
+
+  /* --- Corner ticks: four hairline marks that read as machined registration
+     marks rather than a rounded card. Used on hero surfaces. ------------- */
+  .ticked {
+    position: relative;
+  }
+  .ticked::before,
+  .ticked::after {
+    content: "";
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    border-color: theme("colors.rule-strong");
+    pointer-events: none;
+  }
+  .ticked::before {
+    top: -1px;
+    left: -1px;
+    border-top: 1px solid;
+    border-left: 1px solid;
+  }
+  .ticked::after {
+    bottom: -1px;
+    right: -1px;
+    border-bottom: 1px solid;
+    border-right: 1px solid;
+  }
+
+  /* --- Scanline overlay for the "live" surfaces ------------------------- */
+  .scanlines::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.012) 0px,
+      rgba(255, 255, 255, 0.012) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+  }
+}
+
+@layer utilities {
+  /* Hairline dividers that respect the 1px rule at any device pixel ratio. */
+  .rule-x {
+    @apply border-b border-rule;
+  }
+  .rule-y {
+    @apply border-r border-rule;
+  }
+
+  .grid-dense-cols {
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  }
+
+  /* Staggered reveal used on first paint. Kept to one orchestrated moment
+     rather than scattered micro-animations. */
+  .stagger > * {
+    animation: fade-up 0.45s cubic-bezier(0.2, 0, 0, 1) both;
+  }
+  .stagger > *:nth-child(1) { animation-delay: 0.02s; }
+  .stagger > *:nth-child(2) { animation-delay: 0.06s; }
+  .stagger > *:nth-child(3) { animation-delay: 0.1s; }
+  .stagger > *:nth-child(4) { animation-delay: 0.14s; }
+  .stagger > *:nth-child(5) { animation-delay: 0.18s; }
+  .stagger > *:nth-child(6) { animation-delay: 0.22s; }
+  .stagger > *:nth-child(7) { animation-delay: 0.26s; }
+  .stagger > *:nth-child(8) { animation-delay: 0.3s; }
+}
+
+/* Respect a user's motion preference: kill every non-essential animation. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

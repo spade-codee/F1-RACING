@@ -1,0 +1,18 @@
+# --- Web layer -------------------------------------------------------------
+fastapi>=0.115
+uvicorn[standard]>=0.32
+pydantic>=2.9
+pydantic-settings>=2.6
+
+# --- Numerics / modelling --------------------------------------------------
+numpy>=2.1
+scipy>=1.14
+pandas>=2.2
+
+# --- Persistence -----------------------------------------------------------
+SQLAlchemy>=2.0
+# psycopg[binary] is optional: only needed when RI_DATABASE_URL points at Postgres.
+# The default configuration uses SQLite so the app runs with zero setup.
+
+# --- HTTP client (AI Race Engineer provider) -------------------------------
+httpx>=0.27

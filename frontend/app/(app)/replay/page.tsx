@@ -11,13 +11,14 @@
 
 import * as React from "react";
 import { api } from "@/lib/api";
+import { advanceReplay } from "@/lib/trackReplay";
 import { cn, gap, lapTime, num, pct } from "@/lib/format";
 import { useAsync, useHotkey } from "@/lib/hooks/useApi";
 import { useLapIndex, useRaceSimulation, useTrackPositions } from "@/lib/hooks/useRace";
 import { useSession } from "@/store/session";
 import { PageHeader } from "@/components/layout/AppShell";
 import { CircuitPicker, useDrivers } from "@/components/layout/Controls";
-import { CircuitMap, type MapMode } from "@/components/circuit/CircuitMap";
+import { ReplayCircuit } from "@/components/circuit/ReplayCircuit";
 import { StrategyTimeline, TimingTower } from "@/components/race/TimingTower";
 import { useSize } from "@/components/charts/Charts";
 import {
@@ -179,11 +180,10 @@ function PositionTape({
 
 export default function ReplayPage() {
   const { circuitId, conditions, seed, setSeed, driverA, setDriverA } = useSession();
-  const [lap, setLap] = React.useState(1);
-  const [lapFraction, setLapFraction] = React.useState(0);
+  const [progress, setProgress] = React.useState(0);
+  const progressRef = React.useRef(0);
   const [playing, setPlaying] = React.useState(false);
   const [speed, setSpeed] = React.useState("2");
-  const [mode, setMode] = React.useState<MapMode>("SPEED");
 
   const { data: circuit } = useAsync(() => api.circuit(circuitId, 2), [circuitId], {
     cacheKey: `circuit:${circuitId}`,
@@ -201,63 +201,60 @@ export default function ReplayPage() {
 
   const lapIndex = useLapIndex(race);
   const totalLaps = race?.race_laps ?? 50;
-  const state = lapIndex.get(Math.min(lap, totalLaps));
+  const lap = Math.min(totalLaps, Math.floor(progress) + 1);
+  const lapFraction = progress >= totalLaps ? 1 : progress % 1;
+  const state = lapIndex.get(lap);
 
   const positions = useTrackPositions(
     state,
     lapFraction,
     circuit?.length_m ?? 5000,
     circuit?.reference_lap_time_s ?? 90,
+    circuit?.track,
   );
 
+  const seek = React.useCallback((next: number) => {
+    progressRef.current = Math.max(0, Math.min(totalLaps, next));
+    setProgress(progressRef.current);
+  }, [totalLaps]);
+
+  const togglePlayback = React.useCallback(() => {
+    if (progressRef.current >= totalLaps) seek(0);
+    setPlaying(value => !value);
+  }, [seek, totalLaps]);
+
   React.useEffect(() => {
-    setLap(1);
-    setLapFraction(0);
+    seek(0);
     setPlaying(false);
-  }, [circuitId, seed]);
+  }, [circuitId, seed, conditions, seek]);
 
   React.useEffect(() => {
     if (!playing) return;
     let raf = 0;
     let last = performance.now();
-    const rate = Number(speed);
-
+    let published = last;
     const step = (now: number) => {
-      const dt = (now - last) / 1000;
+      const elapsed = document.hidden ? 0 : (now - last) / 1000;
       last = now;
-      setLapFraction((previous) => {
-        // One lap per 3 s at 1x, scaled by the playback rate.
-        const next = previous + (dt * rate) / 3;
-        if (next >= 1) {
-          let advanced = Math.floor(next);
-          setLap((currentLap) => {
-            const target = currentLap + advanced;
-            if (target >= totalLaps) {
-              setPlaying(false);
-              return totalLaps;
-            }
-            return target;
-          });
-          return next % 1;
-        }
-        return next;
-      });
+      progressRef.current = advanceReplay(progressRef.current, elapsed, Number(speed), totalLaps);
+      if (now - published >= 1000 / 30 || progressRef.current >= totalLaps) {
+        setProgress(progressRef.current);
+        published = now;
+      }
+      if (progressRef.current >= totalLaps) {
+        setPlaying(false);
+        return;
+      }
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [playing, speed, totalLaps]);
 
-  useHotkey(" ", (event) => {
-    event.preventDefault();
-    setPlaying((value) => !value);
-  });
-  useHotkey("arrowright", () => setLap((v) => Math.min(totalLaps, v + 1)), [totalLaps]);
-  useHotkey("arrowleft", () => setLap((v) => Math.max(1, v - 1)));
-  useHotkey("r", () => {
-    setLap(1);
-    setLapFraction(0);
-  });
+  useHotkey(" ", event => { event.preventDefault(); togglePlayback(); }, [togglePlayback]);
+  useHotkey("arrowright", () => { seek(Math.min(totalLaps - 1, Math.floor(progressRef.current) + 1)); setPlaying(false); }, [seek, totalLaps]);
+  useHotkey("arrowleft", () => { seek(Math.floor(progressRef.current) - 1); setPlaying(false); }, [seek]);
+  useHotkey("r", () => { seek(0); setPlaying(false); }, [seek]);
 
   const mapDrivers = React.useMemo(() => {
     if (!state) return [];
@@ -287,7 +284,7 @@ export default function ReplayPage() {
     <>
       <PageHeader
         title="Replay"
-        description="Play back a seeded race simulation. Space toggles playback, arrow keys step laps, R restarts."
+        description="Replay a simulated race. Explore Silverstone in 3D. Space plays or pauses; arrows step laps; R restarts."
       >
         <CircuitPicker />
         <div>
@@ -318,15 +315,14 @@ export default function ReplayPage() {
               <Button
                 variant={playing ? "primary" : "default"}
                 size="md"
-                onClick={() => setPlaying((value) => !value)}
+                onClick={togglePlayback}
               >
                 {playing ? "❚❚ Pause" : "▶ Play"}
               </Button>
               <Button
                 size="md"
                 onClick={() => {
-                  setLap(1);
-                  setLapFraction(0);
+                  seek(0);
                   setPlaying(false);
                 }}
               >
@@ -352,8 +348,7 @@ export default function ReplayPage() {
                 max={totalLaps}
                 value={lap}
                 onChange={(event) => {
-                  setLap(Number(event.target.value));
-                  setLapFraction(0);
+                  seek(Number(event.target.value) - 1);
                   setPlaying(false);
                 }}
                 aria-label="Replay lap"
@@ -381,34 +376,7 @@ export default function ReplayPage() {
 
           <div className="grid grid-cols-1 gap-px bg-rule xl:grid-cols-[minmax(0,1fr)_264px]">
             <div className="flex min-w-0 flex-col gap-px bg-rule">
-              <Panel className="border-0">
-                <PanelHeader
-                  title="Track"
-                  meta={`${circuit.short_name} · lap ${lap}`}
-                  actions={
-                    <Segmented
-                      size="sm"
-                      ariaLabel="Map mode"
-                      value={mode}
-                      onChange={setMode}
-                      options={[
-                        { value: "SPEED", label: "Speed" },
-                        { value: "SECTOR", label: "Sector" },
-                        { value: "RACING_LINE", label: "Line" },
-                      ]}
-                    />
-                  }
-                />
-                <div className="h-[400px]">
-                  <CircuitMap
-                    circuit={circuit}
-                    mode={mode}
-                    drivers={mapDrivers}
-                    showCorners={false}
-                    className="h-full"
-                  />
-                </div>
-              </Panel>
+              <ReplayCircuit key={circuit.id} circuit={circuit} drivers={mapDrivers} onSelect={setDriverA} />
 
               <Panel className="border-0">
                 <PanelHeader

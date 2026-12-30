@@ -73,7 +73,7 @@ browser makes same-origin requests and there is no CORS to configure.
 
 ```bash
 cd backend
-.venv/Scripts/python -m pytest        # 164 tests
+.venv/Scripts/python -m pytest        # 169 tests
 ```
 
 ### Model validation

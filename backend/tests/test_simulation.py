@@ -282,6 +282,40 @@ def test_no_safety_car_when_probability_is_zero(short_model: RaceModel):
     assert result.safety_car_rate == 0.0
 
 
+def test_retirements_do_not_shorten_safety_car_races(model: RaceModel):
+    """A retired car's stopped clock must not become the safety car's leader."""
+
+    def run(reliability: bool):
+        return MonteCarloEngine(
+            model,
+            _plans(model),
+            seed=3,
+            safety_car_probability=0.95,
+            enable_reliability=reliability,
+        ).run(1500)
+
+    with_retirements, without = run(True), run(False)
+    for driver in ALL_DRIVER_IDS:
+        assert with_retirements.expected_race_time_s[driver] == pytest.approx(
+            without.expected_race_time_s[driver], rel=0.02
+        )
+        assert with_retirements.race_time_p10_s[driver] == pytest.approx(
+            without.race_time_p10_s[driver], rel=0.02
+        )
+
+
+@pytest.mark.parametrize("laps", [(20, 24), (49, 51), (2, 3), (24, 20)])
+def test_close_pit_stops_are_never_lost(model: RaceModel, laps: tuple[int, int]):
+    plans = [
+        StrategyPlan(d, "SOFT", [(laps[0], "HARD"), (laps[1], "MEDIUM")], stop_window_laps=10)
+        for d in ALL_DRIVER_IDS
+    ]
+    engine = MonteCarloEngine(model, plans, seed=1)
+    stops, _ = engine._draw_stop_schedule(np.random.default_rng(1), 5000)
+    assert (stops[:, :, 0] < stops[:, :, 1]).all()
+    assert stops.min() >= 1 and stops.max() <= model.race_laps - 1
+
+
 def test_reliability_can_be_disabled(short_model: RaceModel):
     result = MonteCarloEngine(
         short_model, _plans(short_model), seed=33, enable_reliability=False

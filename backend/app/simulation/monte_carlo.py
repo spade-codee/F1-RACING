@@ -216,6 +216,21 @@ class MonteCarloEngine:
         stop_laps = np.where(
             stop_laps_sorted == np.iinfo(np.int32).max, -1, stop_laps_sorted
         )
+
+        # Two stops can land on the same lap after jitter, and a car can only
+        # make one of them, so the other would be lost along with every later
+        # stop. Push clashes a lap later, then pull back any that ran past the
+        # last lap a car may pit on.
+        for k in range(1, max_stops):
+            clash = (stop_laps[:, :, k] >= 0) & (stop_laps[:, :, k] <= stop_laps[:, :, k - 1])
+            stop_laps[:, :, k] = np.where(clash, stop_laps[:, :, k - 1] + 1, stop_laps[:, :, k])
+        latest = np.full((n_sims, self.n_drivers), self.model.race_laps - 1, dtype=np.int32)
+        for k in range(max_stops - 1, -1, -1):
+            planned = stop_laps[:, :, k] >= 0
+            stop_laps[:, :, k] = np.where(
+                planned, np.minimum(stop_laps[:, :, k], latest), stop_laps[:, :, k]
+            )
+            latest = np.where(planned, stop_laps[:, :, k] - 1, latest)
         return stop_laps, stop_compounds
 
     # -- main loop ----------------------------------------------------------
@@ -396,16 +411,19 @@ class MonteCarloEngine:
 
             # -- safety car bunching -------------------------------------------
             if under_sc.any():
-                order_sc = np.argsort(cum_time, axis=1, kind="stable")
+                # Running cars only. A retired car's clock stops, so counting it
+                # would make it the "leader" and drag the field back to the
+                # moment it retired.
+                running_time = np.where(alive, cum_time, np.inf)
+                order_sc = np.argsort(running_time, axis=1, kind="stable")
                 ranks = np.empty_like(order_sc)
                 np.put_along_axis(
                     ranks, order_sc, np.tile(np.arange(D), (S, 1)), axis=1
                 )
-                leader = cum_time.min(axis=1, keepdims=True)
-                target = leader + 1.1 * ranks
-                cum_time = np.where(
-                    under_sc[:, None], cum_time + 0.55 * (target - cum_time), cum_time
-                )
+                bunching = under_sc[:, None] & alive
+                leader = running_time.min(axis=1, keepdims=True)
+                target = np.where(bunching, leader + 1.1 * ranks, cum_time)
+                cum_time = cum_time + 0.55 * (target - cum_time)
 
             # -- overtaking (odd-even transposition) ---------------------------
             self._resolve_overtakes(

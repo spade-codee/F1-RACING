@@ -78,6 +78,14 @@ def test_geometry_closes(definition):
 
 
 @pytest.mark.parametrize("definition", ALL_CIRCUITS, ids=lambda d: d.id)
+def test_lap_ends_at_the_height_it_started(definition):
+    """Otherwise the finish line is a cliff: 40 m at Spa before this was fixed."""
+    elevation = load_circuit(definition.id).geometry.elevation_m
+    steepest = np.abs(np.diff(elevation)).max()
+    assert abs(elevation[0] - elevation[-1]) <= steepest + 1e-9
+
+
+@pytest.mark.parametrize("definition", ALL_CIRCUITS, ids=lambda d: d.id)
 def test_turning_number_is_topologically_valid(definition):
     """
     A closed planar curve turns through a whole number of revolutions.

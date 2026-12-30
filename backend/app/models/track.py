@@ -352,6 +352,10 @@ def build_geometry(
     y = np.concatenate(([0.0], np.cumsum(np.sin(heading_mid[:-1]) * ds)))
     x, y = _apply_closure_correction(x, y, distance)
 
+    # A lap must end at the height it started. The authored changes do not quite
+    # add up, so spread the difference over the lap instead of leaving a cliff
+    # at the finish line.
+    elevation_gradient -= elevation_gradient.mean()
     elevation = np.concatenate(([0.0], np.cumsum(elevation_gradient[:-1] * ds)))
     elevation = elevation - elevation.mean()
 

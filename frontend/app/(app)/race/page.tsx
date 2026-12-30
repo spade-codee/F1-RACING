@@ -67,6 +67,7 @@ export default function RacePage() {
     0.35,
     circuit?.length_m ?? 5000,
     circuit?.reference_lap_time_s ?? 90,
+    circuit?.track,
   );
 
   /* Tyre projection for the focus car, five laps ahead. */

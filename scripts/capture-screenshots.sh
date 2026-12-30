@@ -67,7 +67,7 @@ for shot in "${SHOTS[@]}"; do
   echo "  → $name  ($path)"
   "$CHROME" \
     --headless=new \
-    --disable-gpu \
+    --enable-unsafe-swiftshader \
     --hide-scrollbars \
     --force-color-profile=srgb \
     --force-device-scale-factor=2 \

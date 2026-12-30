@@ -73,7 +73,7 @@ browser makes same-origin requests and there is no CORS to configure.
 
 ```bash
 cd backend
-.venv/Scripts/python -m pytest        # 274 tests
+.venv/Scripts/python -m pytest        # 279 tests
 ```
 
 ### Model validation
@@ -155,11 +155,13 @@ totals. Every figure it reports appears in the `citations` list and in the
 inspectable context below the answer, because it is **never asked to
 calculate** — only to phrase what the models already computed.
 
-### Replay — the whole race as one picture
+### Replay — the whole race in 3D
 
 ![Race replay with position tape](docs/images/replay.png)
 
-The position tape under the map is every driver's race position across every
+Every circuit opens in 3D, with hills drawn three times larger than life. Orbit
+it, follow a driver, or click the road to inspect that point. See
+[docs/3d-replay.md](docs/3d-replay.md). The position tape below the track is every driver's race position across every
 lap. A strategy that worked shows up as a line climbing through the field.
 
 ### Circuit intelligence

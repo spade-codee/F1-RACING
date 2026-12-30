@@ -11,7 +11,7 @@
 
 import * as React from "react";
 import { api } from "@/lib/api";
-import { cn, gap, lapTime, num, pct } from "@/lib/format";
+import { cn, gap, lapTime, num, pct, raceTime } from "@/lib/format";
 import { useAsync, useHotkey } from "@/lib/hooks/useApi";
 import { useLapIndex, useRaceSimulation, useTrackPositions } from "@/lib/hooks/useRace";
 import { useSession } from "@/store/session";
@@ -527,7 +527,7 @@ export default function ReplayPage() {
                       </span>
                       <span className="readout text-xs text-ink-dim">
                         {result.finishing_position === 1
-                          ? lapTime(result.total_time_s / 60)
+                          ? raceTime(result.total_time_s)
                           : gap(result.gap_to_winner_s, 1)}
                       </span>
                     </div>

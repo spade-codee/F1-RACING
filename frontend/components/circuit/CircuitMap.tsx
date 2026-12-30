@@ -22,6 +22,7 @@
  */
 
 import * as React from "react";
+import { useSize } from "@/components/charts/Charts";
 import { cn, compoundColour, deltaColour, speedColour, withAlpha } from "@/lib/format";
 import type { CircuitDetail, TrackPoint } from "@/lib/types";
 
@@ -77,7 +78,8 @@ interface CircuitMapProps {
   compact?: boolean;
 }
 
-const PADDING = 70;
+/** Margin around the track, as a share of its longer side: room for labels. */
+const PADDING = 0.09;
 
 /* -------------------------------------------------------------------------- */
 /* Colour resolution per mode                                                  */
@@ -151,6 +153,7 @@ export function CircuitMap({
   compact = false,
 }: CircuitMapProps) {
   const svgRef = React.useRef<SVGSVGElement>(null);
+  const { ref: frameRef, ...size } = useSize<HTMLDivElement>();
   const [transform, setTransform] = React.useState({ k: 1, x: 0, y: 0 });
   const [dragging, setDragging] = React.useState(false);
   const dragOrigin = React.useRef<{ x: number; y: number; tx: number; ty: number } | null>(
@@ -162,9 +165,10 @@ export function CircuitMap({
   /* -- view box ---------------------------------------------------------- */
   const view = React.useMemo(() => {
     const [minX, minY, maxX, maxY] = circuit.bounds;
-    const width = maxX - minX + PADDING * 2;
-    const height = maxY - minY + PADDING * 2;
-    return { minX: minX - PADDING, minY: minY - PADDING, width, height };
+    const padding = Math.max(maxX - minX, maxY - minY) * PADDING;
+    const width = maxX - minX + padding * 2;
+    const height = maxY - minY + padding * 2;
+    return { minX: minX - padding, minY: minY - padding, width, height };
   }, [circuit.bounds]);
 
   /* -- channel bounds ---------------------------------------------------- */
@@ -310,6 +314,11 @@ export function CircuitMap({
   const startFinish = positionAt(0);
   const cursor = cursorDistance != null ? positionAt(cursorDistance) : null;
   const strokeScale = 1 / Math.sqrt(transform.k); // keep strokes visually even
+  // The map is drawn in metres. Cars and labels are sized in screen pixels
+  // instead, or they shrink to nothing on a long circuit or a small screen.
+  const metresPerPixel =
+    size.width > 0 ? Math.max(view.width / size.width, view.height / size.height) : 5;
+  const markerScale = metresPerPixel * strokeScale;
 
   const sectorMarks = React.useMemo(
     () =>
@@ -368,8 +377,26 @@ export function CircuitMap({
     };
   }, [circuit, positionAt, showPitLane]);
 
+  // Label a car only where its code stays readable; the focused car goes first.
+  const placed: { x: number; y: number }[] = [];
+  const cars = [...drivers]
+    .sort((a, b) => Number(b.isPrimary ?? false) - Number(a.isPrimary ?? false))
+    .map((driver) => {
+      const point = positionAt(driver.distance_m);
+      const labelled =
+        !compact &&
+        placed.every(
+          (other) =>
+            Math.abs(other.x - point.x) > 46 * markerScale ||
+            Math.abs(other.y - point.y) > 13 * markerScale,
+        );
+      if (labelled) placed.push(point);
+      return { driver, point, labelled };
+    })
+    .reverse(); // drawn last, so the focused car sits on top
+
   return (
-    <div className={cn("relative h-full w-full overflow-hidden bg-void", className)}>
+    <div ref={frameRef} className={cn("relative h-full w-full overflow-hidden bg-void", className)}>
       <svg
         ref={svgRef}
         viewBox={`${view.minX} ${view.minY} ${view.width} ${view.height}`}
@@ -560,7 +587,7 @@ export function CircuitMap({
                 const len = Math.hypot(dx, dy) || 1;
                 // Push the label to the outside of the corner.
                 const sign = corner.direction === "LEFT" ? 1 : -1;
-                const offset = 30 * strokeScale;
+                const offset = 20 * markerScale;
                 const lx = point.x + (dy / len) * offset * sign;
                 const ly = point.y - (dx / len) * offset * sign;
                 return (
@@ -571,15 +598,15 @@ export function CircuitMap({
                       x2={lx}
                       y2={ly}
                       stroke="#2A3138"
-                      strokeWidth={1 * strokeScale}
+                      strokeWidth={1 * markerScale}
                     />
-                    <circle cx={lx} cy={ly} r={9 * strokeScale} fill="#0C0E10" stroke="#272E36" strokeWidth={1 * strokeScale} />
+                    <circle cx={lx} cy={ly} r={8 * markerScale} fill="#0C0E10" stroke="#272E36" strokeWidth={1 * markerScale} />
                     <text
                       x={lx}
-                      y={ly + 4 * strokeScale}
+                      y={ly + 4 * markerScale}
                       textAnchor="middle"
                       className="font-mono"
-                      fontSize={11 * strokeScale}
+                      fontSize={10 * markerScale}
                       fill="#9AA3AC"
                     >
                       {corner.number}
@@ -592,27 +619,26 @@ export function CircuitMap({
           {/* Telemetry cursor */}
           {cursor ? (
             <g transform={`translate(${cursor.x},${cursor.y})`}>
-              <circle r={17 * strokeScale} fill="none" stroke="#D9FF47" strokeWidth={1.4 * strokeScale} opacity={0.55} />
-              <circle r={4.5 * strokeScale} fill="#D9FF47" filter="url(#ri-glow)" />
+              <circle r={11 * markerScale} fill="none" stroke="#D9FF47" strokeWidth={1.4 * markerScale} opacity={0.55} />
+              <circle r={4.5 * markerScale} fill="#D9FF47" filter="url(#ri-glow)" />
             </g>
           ) : null}
 
           {/* Driver markers */}
-          {drivers.map((driver) => {
-            const point = positionAt(driver.distance_m);
-            const radius = (driver.isPrimary ? 9 : 7) * strokeScale;
+          {cars.map(({ driver, point, labelled }) => {
+            const radius = (driver.isPrimary ? 7 : 5) * markerScale;
             return (
               <g
                 key={driver.id}
+                // No transition: it would cut across the infield in a straight line.
                 transform={`translate(${point.x},${point.y})`}
-                style={{ transition: "transform 120ms linear" }}
               >
                 {driver.isPrimary ? (
                   <circle
-                    r={radius + 7 * strokeScale}
+                    r={radius + 7 * markerScale}
                     fill="none"
                     stroke={driver.colour}
-                    strokeWidth={1.2 * strokeScale}
+                    strokeWidth={1.2 * markerScale}
                     opacity={0.4}
                   />
                 ) : null}
@@ -620,16 +646,15 @@ export function CircuitMap({
                   r={radius}
                   fill={driver.inPit ? "#0C0E10" : driver.colour}
                   stroke={driver.inPit ? driver.colour : "#08090A"}
-                  strokeWidth={1.8 * strokeScale}
+                  strokeWidth={1.8 * markerScale}
                   filter={driver.isPrimary ? "url(#ri-glow)" : undefined}
                 />
-                {!compact ? (
+                {labelled ? (
                   <text
-                    x={0}
-                    y={-radius - 7 * strokeScale}
-                    textAnchor="middle"
+                    x={radius + (driver.isPrimary ? 11 : 5) * markerScale}
+                    y={4 * markerScale}
                     className="font-display"
-                    fontSize={14 * strokeScale}
+                    fontSize={11 * markerScale}
                     fill={driver.colour}
                     letterSpacing="1"
                   >

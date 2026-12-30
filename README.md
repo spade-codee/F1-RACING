@@ -73,7 +73,7 @@ browser makes same-origin requests and there is no CORS to configure.
 
 ```bash
 cd backend
-.venv/Scripts/python -m pytest        # 169 tests
+.venv/Scripts/python -m pytest        # 274 tests
 ```
 
 ### Model validation
@@ -99,6 +99,31 @@ The platform is built around one continuous analysis path:
 7. **Stress-test it** — re-optimise and re-simulate under perturbations.
 8. **Replay a race** — lap by lap, with the field animating around the circuit.
 9. **Ask the race engineer** — answers cite the computed values they rest on.
+10. **Take over the pit wall** — run a race live and call the stops yourself.
+11. **Simulate a championship** — thousands of seasons, for title odds.
+
+### Pit wall — you make the calls
+
+Pick a driver and a grid slot, then decide when to stop and for which tyre while
+the race runs. The page shows where you would rejoin, and pauses when a safety
+car comes out and stops become cheap. At the flag, your race is compared with
+every one-stop alternative **under the same luck**: the same safety cars, the
+same failures, the same rivals.
+
+That comparison is exact because each source of randomness has its own stream.
+One more pit stop changes what follows it and nothing else, which a test checks
+lap by lap.
+
+![Pit wall](docs/images/pit-wall.png)
+
+### Championship — who wins the title?
+
+Runs every round of a season through the Monte Carlo engine, then adds up the
+points season by season: title odds, how often it goes to the last race, and the
+closest fight in the set. Form varies between seasons and weekends. The size of
+that variation is an estimate, so a slider shows how much the odds depend on it.
+
+![Championship simulation](docs/images/championship.png)
 
 ### Telemetry — one cursor, every channel
 
@@ -159,6 +184,8 @@ race-intelligence/
 │   │   │   ├── race_model.py    shared pace model
 │   │   │   ├── race_engine.py   single race, event-recording
 │   │   │   ├── monte_carlo.py   vectorised ensemble
+│   │   │   ├── pit_wall.py      one car's stops chosen live
+│   │   │   ├── season.py        championships over many rounds
 │   │   │   └── jobs.py          background job registry
 │   │   ├── strategy/        exact optimiser + what-if
 │   │   ├── telemetry/       synthetic channel generation

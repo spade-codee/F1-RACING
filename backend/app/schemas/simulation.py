@@ -105,6 +105,51 @@ class MonteCarloRequest(Schema):
         return v
 
 
+class PitWallRequest(Schema):
+    circuit_id: str
+    driver_id: str
+    race_laps: int | None = Field(default=None, ge=10, le=100)
+    grid_position: int = Field(default=1, ge=1, le=10)
+    starting_compound: Literal["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"] = "MEDIUM"
+    stops: list[StopSchema] = Field(default_factory=list, max_length=6)
+    conditions: ConditionsSchema = Field(default_factory=ConditionsSchema)
+    seed: int = Field(default=42, ge=0, le=2**31 - 1)
+
+    @model_validator(mode="after")
+    def _stops_ascending(self) -> "PitWallRequest":
+        laps = [s.lap for s in self.stops]
+        if laps != sorted(set(laps)):
+            raise ValueError("stops must be on different laps, in ascending order")
+        return self
+
+
+class PitWallOutcome(Schema):
+    stops: list[StopSchema]
+    position: int
+    total_time_s: float
+    finished: bool
+
+
+class PitWallDebriefSchema(Schema):
+    yours: PitWallOutcome
+    used_two_compounds: bool
+    default_plan: PitWallOutcome
+    best_one_stop: PitWallOutcome
+    alternatives: list[PitWallOutcome]
+
+
+class SeasonRequest(Schema):
+    calendar: list[str] = Field(default_factory=list, max_length=24)
+    n_seasons: int = Field(default=2000, ge=100, le=10_000)
+    seed: int = Field(default=42, ge=0, le=2**31 - 1)
+    uncertainty: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=3.0,
+        description="Scales how far form may drift from the baseline. 0 = not at all.",
+    )
+
+
 class SimulationSummarySchema(Schema):
     job_id: str
     status: str

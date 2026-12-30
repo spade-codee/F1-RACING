@@ -4,18 +4,29 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
+from ...data.circuits.definitions import ALL_CIRCUITS
 from ...data.entrants import DRIVERS, DRIVERS_BY_ID
 from ...schemas.common import JobProgress
 from ...schemas.simulation import (
     ConditionsSchema,
     EntrySchema,
     MonteCarloRequest,
+    PitWallDebriefSchema,
+    PitWallRequest,
     RaceSimulationRequest,
+    SeasonRequest,
 )
 from ...simulation.jobs import Job, registry, report_progress
 from ...simulation.monte_carlo import MonteCarloEngine, StrategyPlan
-from ...simulation.race_engine import RaceEntry, RaceSimulator, default_entries
+from ...simulation.pit_wall import PitWall
+from ...simulation.race_engine import (
+    RaceEntry,
+    RaceSimulator,
+    default_entries,
+    default_stop_lap,
+)
 from ...simulation.race_model import Conditions, RaceModel
+from ...simulation.season import simulate_season
 
 router = APIRouter(prefix="/simulations", tags=["simulations"])
 
@@ -155,6 +166,8 @@ def start_monte_carlo(request: MonteCarloRequest) -> JobProgress:
     )
 
     if entries:
+        # The engine takes the grid from the order of the plans.
+        entries = sorted(entries, key=lambda e: e.grid_position)
         plans = [
             StrategyPlan(
                 driver_id=e.driver_id,
@@ -165,12 +178,11 @@ def start_monte_carlo(request: MonteCarloRequest) -> JobProgress:
             for e in entries
         ]
     else:
-        mid = model.race_laps // 2
         plans = [
             StrategyPlan(
                 driver_id=d,
                 starting_compound="MEDIUM",
-                stops=[(max(8, mid - 3 + (i % 7)), "HARD")],
+                stops=[(default_stop_lap(model.race_laps, i), "HARD")],
                 stop_window_laps=request.stop_window_laps,
             )
             for i, d in enumerate(driver_ids)
@@ -204,6 +216,114 @@ def start_monte_carlo(request: MonteCarloRequest) -> JobProgress:
         if request.focus_driver_id:
             payload["focus_driver_id"] = request.focus_driver_id
         return payload
+
+    registry.submit(job, work)
+    return JobProgress(**job.as_progress())
+
+
+def _pit_wall(request: PitWallRequest) -> tuple[PitWall, list[tuple[int, str]]]:
+    if request.driver_id not in DRIVERS_BY_ID:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "DRIVER_NOT_FOUND",
+                "message": f"No driver with id {request.driver_id!r}",
+                "resource": "simulations/pit-wall",
+                "hint": "Call GET /api/drivers for the available ids.",
+            },
+        )
+    model = _build_model(
+        request.circuit_id,
+        [d.id for d in DRIVERS],
+        request.conditions,
+        request.race_laps,
+        None,
+    )
+    stops = [(s.lap, s.compound) for s in request.stops]
+    if stops and stops[-1][0] >= model.race_laps:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "INVALID_STRATEGY",
+                "message": f"A stop on lap {stops[-1][0]} is too late in a {model.race_laps}-lap race",
+                "resource": "simulations/pit-wall",
+                "hint": "Stops must fall strictly before the final lap.",
+            },
+        )
+    wall = PitWall(
+        model,
+        request.driver_id,
+        grid_position=request.grid_position,
+        starting_compound=request.starting_compound,
+        seed=request.seed,
+    )
+    return wall, stops
+
+
+@router.post("/pit-wall")
+def run_pit_wall(request: PitWallRequest) -> dict:
+    """
+    Run a race with one driver's pit stops chosen by the caller.
+
+    Call again with one more stop to make a decision mid-race: every lap before
+    the new stop comes back identical, so a client can carry on from where it was.
+    """
+    wall, stops = _pit_wall(request)
+    return {
+        **wall.run(stops).as_dict(),
+        "pit_loss_s": round(wall.pit_loss_s(under_safety_car=False), 2),
+        "safety_car_pit_loss_s": round(wall.pit_loss_s(under_safety_car=True), 2),
+    }
+
+
+@router.post("/pit-wall/debrief", response_model=PitWallDebriefSchema)
+def debrief_pit_wall(request: PitWallRequest) -> PitWallDebriefSchema:
+    """
+    Compare the caller's strategy with every one-stop alternative.
+
+    Each alternative is a full race under the same luck: the same safety cars,
+    failures and rivals' plans.
+    """
+    wall, stops = _pit_wall(request)
+    return PitWallDebriefSchema(**wall.debrief(stops))
+
+
+@router.post("/season", response_model=JobProgress)
+def start_season(request: SeasonRequest) -> JobProgress:
+    """Start a championship simulation as a background job."""
+    known = {c.id for c in ALL_CIRCUITS}
+    calendar = request.calendar or [c.id for c in ALL_CIRCUITS] * 2
+    unknown = sorted(set(calendar) - known)
+    if unknown:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "CIRCUIT_NOT_FOUND",
+                "message": f"No circuit with id {', '.join(unknown)}",
+                "resource": "simulations/season",
+                "hint": "Call GET /api/circuits for the available ids.",
+            },
+        )
+    job = registry.create("SEASON", total=len(calendar))
+    job.message = f"Preparing {request.n_seasons:,} seasons"
+
+    def work(current: Job) -> dict:
+        def progress(rounds_done: int) -> None:
+            report_progress(
+                current,
+                rounds_done / len(calendar),
+                completed=rounds_done,
+                message=f"Round {rounds_done} of {len(calendar)}",
+            )
+
+        return simulate_season(
+            calendar,
+            n_seasons=request.n_seasons,
+            seed=request.seed,
+            uncertainty=request.uncertainty,
+            on_round=progress,
+            cancelled=current.cancelled,
+        )
 
     registry.submit(job, work)
     return JobProgress(**job.as_progress())

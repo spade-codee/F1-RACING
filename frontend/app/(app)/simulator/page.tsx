@@ -83,14 +83,13 @@ export default function SimulatorPage() {
     setProgress(null);
 
     try {
-      const entries = (driverList ?? []).map((driver, index) => ({
+      // The rest of the field keeps its order around the chosen grid slot.
+      const field = (driverList ?? []).filter((driver) => driver.id !== driverA);
+      const focus = (driverList ?? []).find((driver) => driver.id === driverA);
+      if (focus) field.splice(gridPosition - 1, 0, focus);
+      const entries = field.map((driver, index) => ({
         driver_id: driver.id,
-        grid_position:
-          driver.id === driverA
-            ? gridPosition
-            : index + 1 < gridPosition
-              ? index + 1
-              : index + 2,
+        grid_position: index + 1,
         starting_compound: startCompound,
         stops: [
           {
@@ -100,19 +99,12 @@ export default function SimulatorPage() {
         ],
       }));
 
-      // Grid positions must be unique; the mapping above can collide when the
-      // focus driver is moved, so renumber by sorted order.
-      const sorted = [...entries].sort((a, b) => a.grid_position - b.grid_position);
-      sorted.forEach((entry, index) => {
-        entry.grid_position = index + 1;
-      });
-
       const job = await api.startMonteCarlo({
         circuit_id: circuitId,
         n_simulations: Number(nSimulations),
         seed,
         conditions,
-        entries: sorted,
+        entries,
         safety_car_probability: safetyCarProbability,
         pit_loss_s: pitLoss,
         stop_window_laps: stopWindow,

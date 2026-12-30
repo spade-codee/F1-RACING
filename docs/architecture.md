@@ -324,7 +324,7 @@ codebase is not.
 
 ## 10. Testing
 
-**169 tests**, structured around what would actually be dangerous if it broke:
+**274 tests**, structured around what would actually be dangerous if it broke:
 
 | File | Focus |
 |---|---|

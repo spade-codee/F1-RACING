@@ -290,7 +290,8 @@ export function Select<T extends string>({
   label?: string;
   id?: string;
 }) {
-  const selectId = id ?? React.useId();
+  const autoId = React.useId();
+  const selectId = id ?? autoId;
   return (
     <div className={cn("min-w-0", className)}>
       {label ? (
@@ -355,7 +356,8 @@ export function Slider({
   className?: string;
   id?: string;
 }) {
-  const sliderId = id ?? React.useId();
+  const autoId = React.useId();
+  const sliderId = id ?? autoId;
   const fraction = ((value - min) / (max - min)) * 100;
 
   return (

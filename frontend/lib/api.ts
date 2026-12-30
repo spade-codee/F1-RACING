@@ -24,8 +24,12 @@ import type {
   JobProgress,
   ModelInfo,
   MonteCarloResult,
+  PitWallDebrief,
+  PitWallRace,
+  PlannedStop,
   ProviderInfo,
   RaceResult,
+  SeasonResult,
   Strategy,
   StrategyAnalysis,
   Team,
@@ -112,6 +116,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 function post<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, { method: "POST", body: JSON.stringify(body) });
+}
+
+export interface PitWallBody {
+  circuit_id: string;
+  driver_id: string;
+  race_laps: number | null;
+  grid_position: number;
+  starting_compound: string;
+  stops: PlannedStop[];
+  seed: number;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -206,9 +220,20 @@ export const api = {
     focus_driver_id?: string | null;
   }) => post<JobProgress>("/simulations/monte-carlo", body),
 
+  pitWall: (body: PitWallBody) => post<PitWallRace>("/simulations/pit-wall", body),
+  pitWallDebrief: (body: PitWallBody) =>
+    post<PitWallDebrief>("/simulations/pit-wall/debrief", body),
+
+  startSeason: (body: {
+    calendar: string[];
+    n_seasons: number;
+    seed: number;
+    uncertainty: number;
+  }) => post<JobProgress>("/simulations/season", body),
+
   job: (jobId: string) => request<JobProgress>(`/simulations/jobs/${jobId}`),
-  jobResult: (jobId: string) =>
-    request<MonteCarloResult>(`/simulations/jobs/${jobId}/result`),
+  jobResult: <T = MonteCarloResult>(jobId: string) =>
+    request<T>(`/simulations/jobs/${jobId}/result`),
   cancelJob: (jobId: string) =>
     request<JobProgress>(`/simulations/jobs/${jobId}`, { method: "DELETE" }),
 
@@ -274,18 +299,18 @@ export const api = {
  * needing a websocket or SSE endpoint. `onProgress` fires on every tick so the
  * progress bar advances smoothly.
  */
-export async function pollJob(
+export async function pollJob<T = MonteCarloResult>(
   jobId: string,
   onProgress: (progress: JobProgress) => void,
   { intervalMs = 250, timeoutMs = 180_000 }: { intervalMs?: number; timeoutMs?: number } = {},
-): Promise<MonteCarloResult> {
+): Promise<T> {
   const deadline = Date.now() + timeoutMs;
 
   for (;;) {
     const progress = await api.job(jobId);
     onProgress(progress);
 
-    if (progress.status === "COMPLETE") return api.jobResult(jobId);
+    if (progress.status === "COMPLETE") return api.jobResult<T>(jobId);
 
     if (progress.status === "FAILED") {
       throw new RaceIntelligenceError(

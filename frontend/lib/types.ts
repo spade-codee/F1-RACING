@@ -403,6 +403,66 @@ export interface RaceResult {
   model_summary: ModelSummary;
 }
 
+/** A race run from the pit wall, with what a stop is expected to cost. */
+export interface PitWallRace extends RaceResult {
+  pit_loss_s: number;
+  safety_car_pit_loss_s: number;
+}
+
+export interface PlannedStop {
+  lap: number;
+  compound: string;
+}
+
+export interface PitWallOutcome {
+  stops: PlannedStop[];
+  position: number;
+  total_time_s: number;
+  finished: boolean;
+}
+
+export interface PitWallDebrief {
+  yours: PitWallOutcome;
+  used_two_compounds: boolean;
+  default_plan: PitWallOutcome;
+  best_one_stop: PitWallOutcome;
+  alternatives: PitWallOutcome[];
+}
+
+export interface SeasonEntry {
+  title_probability: number;
+  expected_points: number;
+  points_p10: number;
+  points_p90: number;
+  expected_wins: number;
+  position_distribution: number[];
+}
+
+export interface SeasonResult {
+  n_seasons: number;
+  seed: number;
+  uncertainty: number;
+  calendar: string[];
+  drivers: Record<string, SeasonEntry>;
+  teams: Record<string, SeasonEntry>;
+  rounds: Array<{
+    circuit_id: string;
+    circuit_name: string;
+    win_probability: Record<string, number>;
+    decided_probability: number;
+    expected_points: Record<string, number>;
+  }>;
+  final_round_deciders: number;
+  average_margin: number;
+  closest_season: {
+    champion_id: string;
+    runner_up_id: string;
+    margin: number;
+    champion_points: number[];
+    runner_up_points: number[];
+  };
+}
+
 export interface JobProgress {
   job_id: string;
   status: "QUEUED" | "RUNNING" | "COMPLETE" | "FAILED" | "CANCELLED";

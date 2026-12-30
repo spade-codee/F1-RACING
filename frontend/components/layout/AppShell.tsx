@@ -21,8 +21,10 @@ import { StatusDot } from "@/components/ui/primitives";
 const NAV: Array<{ href: string; label: string; group: string }> = [
   { href: "/dashboard", label: "Dashboard", group: "Operate" },
   { href: "/race", label: "Race", group: "Operate" },
+  { href: "/pit-wall", label: "Pit wall", group: "Operate" },
   { href: "/replay", label: "Replay", group: "Operate" },
   { href: "/simulator", label: "Simulator", group: "Model" },
+  { href: "/championship", label: "Championship", group: "Model" },
   { href: "/strategy", label: "Strategy", group: "Model" },
   { href: "/telemetry", label: "Telemetry", group: "Analyse" },
   { href: "/circuits", label: "Circuits", group: "Analyse" },

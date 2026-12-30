@@ -14,7 +14,8 @@
 import * as React from "react";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/hooks/useApi";
-import type { Conditions, LapRecord, RaceResult } from "@/lib/types";
+import { createLapDistanceLookup } from "@/lib/trackReplay";
+import type { Conditions, LapRecord, RaceResult, TrackPoint } from "@/lib/types";
 
 export function useRaceSimulation({
   circuitId,
@@ -90,7 +91,9 @@ export function useLapIndex(race: RaceResult | null): Map<number, LapState> {
  * The simulation is lap-discretised: it knows a car's elapsed time at the end
  * of each lap, not its position within one. For the map, position is
  * reconstructed by spreading the field over the lap according to their gap to
- * the leader, converted to distance through the leader's lap time.
+ * the leader. When a reference speed trace is supplied, time is integrated
+ * along that trace so the display slows in corners. Other views retain
+ * proportional interpolation.
  *
  * This is presentation only, and it is honest about what it is: the gaps are
  * simulation output, the within-lap interpolation is a display convenience.
@@ -100,21 +103,22 @@ export function useTrackPositions(
   lapFraction: number,
   lapLengthM: number,
   referenceLapTimeS: number,
+  track?: TrackPoint[],
 ): Map<string, number> {
+  const distanceAtFraction = React.useMemo(() => createLapDistanceLookup(track ?? [], lapLengthM), [track, lapLengthM]);
   return React.useMemo(() => {
     const positions = new Map<string, number>();
     if (!state) return positions;
 
-    const leaderDistance = lapFraction * lapLengthM;
     for (const record of state.records) {
-      // A car N seconds behind the leader is N seconds' worth of track behind.
-      const behindM =
-        (record.gap_to_leader_s / Math.max(1, referenceLapTimeS)) * lapLengthM;
-      const distance = (((leaderDistance - behindM) % lapLengthM) + lapLengthM) % lapLengthM;
+      // Reconstruct movement from the solved reference speed curve when available.
+      // Race gaps remain lap-level estimates, not measured within-lap positions.
+      const fractionBehind = record.gap_to_leader_s / Math.max(1, referenceLapTimeS);
+      const distance = distanceAtFraction(lapFraction - fractionBehind);
       positions.set(record.driver_id, distance);
     }
     return positions;
-  }, [state, lapFraction, lapLengthM, referenceLapTimeS]);
+  }, [state, lapFraction, distanceAtFraction, referenceLapTimeS]);
 }
 
 /** Per-driver lap-time series, for the pace chart. */

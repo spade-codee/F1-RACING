@@ -109,6 +109,7 @@ export default function PitWallPage() {
     finished ? 0 : clock % 1,
     circuit?.length_m ?? 5000,
     circuit?.reference_lap_time_s ?? 90,
+    circuit?.track,
   );
 
   const start = async (next: PitWallBody) => {

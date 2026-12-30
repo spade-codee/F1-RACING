@@ -79,6 +79,7 @@ export default function DashboardPage() {
     lapFraction,
     circuit?.length_m ?? 5000,
     circuit?.reference_lap_time_s ?? 90,
+    circuit?.track,
   );
 
   /* -- playback -------------------------------------------------------- */

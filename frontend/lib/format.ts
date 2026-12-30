@@ -8,7 +8,14 @@
  */
 
 import { type ClassValue, clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
+
+// tailwind-merge only knows the default font sizes. Without this it takes
+// `text-micro`, `text-tiny` and `text-md` for colours, and drops them whenever
+// a real colour such as `text-ink` follows.
+const twMerge = extendTailwindMerge({
+  extend: { classGroups: { "font-size": [{ text: ["micro", "tiny", "md"] }] } },
+});
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));

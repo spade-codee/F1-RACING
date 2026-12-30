@@ -7,12 +7,15 @@ view, the replay and the AI Race Engineer's factual context.
 
 Determinism
 -----------
-Given a fixed seed the output is bit-for-bit reproducible. All randomness flows
-through one `numpy.random.Generator` seeded from the request, and it is drawn
-in a fixed order every lap regardless of race state -- including for drivers who
-have already retired. Drawing unconditionally costs a negligible amount of work
-and buys the property that adding or removing a conditional branch cannot
-silently change historical results.
+Given a fixed seed the output is bit-for-bit reproducible. Each source of luck
+(starts, lap noise and failures, safety cars, overtakes, each car's pit crew)
+has its own generator derived from the seed, and is drawn in a fixed order
+regardless of race state -- including for drivers who have already retired.
+
+So a decision changes only its own consequences. Moving one car's pit stop
+leaves every lap before it identical, and the safety cars and retirements stay
+where they were. The pit wall depends on this: it re-runs the race after each
+call, and compares strategies under the same luck.
 
 What is stochastic
 ------------------
@@ -307,7 +310,14 @@ class RaceSimulator:
         self.model = model
         self.entries = sorted(entries, key=lambda e: e.grid_position)
         self.seed = int(seed)
-        self.rng = np.random.default_rng(self.seed)
+        streams = [
+            np.random.default_rng(s)
+            for s in np.random.SeedSequence(self.seed).spawn(4 + len(self.entries))
+        ]
+        self._start_rng, self._lap_rng, self._sc_rng, self._pass_rng = streams[:4]
+        self._pit_rng = {
+            e.driver_id: rng for e, rng in zip(self.entries, streams[4:], strict=True)
+        }
         self.enable_safety_car = enable_safety_car
         self.enable_reliability = enable_reliability
         self.safety_car_probability = (
@@ -387,11 +397,16 @@ class RaceSimulator:
         for car in self.cars.values():
             pace = self.model.pace[car.driver_id]
             grid_penalty = p.grid_position_time_penalty_s * (car.grid_position - 1)
-            start_draw = self.rng.normal(pace.start_delta_s, p.start_performance_sigma_s)
+            start_draw = self._start_rng.normal(pace.start_delta_s, p.start_performance_sigma_s)
             car.cumulative_time += max(0.0, grid_penalty + start_draw)
         self._log(0, "RACE_START", None, f"Race start, {len(self.cars)} cars away cleanly")
 
     def _maybe_deploy_safety_car(self, lap: int) -> bool:
+        p = self.model.params
+        roll = self._sc_rng.random()
+        duration = int(
+            self._sc_rng.integers(p.safety_car_min_laps, p.safety_car_max_laps + 1)
+        )
         if not self.enable_safety_car:
             return False
         if lap <= self._sc_active_until:
@@ -403,14 +418,13 @@ class RaceSimulator:
         # neutralisations in a way real races do not: three periods inside
         # twenty-five laps was reachable, leaving over half the race behind the
         # safety car. This bounds that without changing P(at least one).
-        if lap < self._sc_active_until + SAFETY_CAR_COOLDOWN_LAPS:
+        if (
+            self.safety_car_periods
+            and lap < self._sc_active_until + SAFETY_CAR_COOLDOWN_LAPS
+        ):
             return False
 
-        if self.rng.random() < self._per_lap_sc_hazard():
-            p = self.model.params
-            duration = int(
-                self.rng.integers(p.safety_car_min_laps, p.safety_car_max_laps + 1)
-            )
+        if roll < self._per_lap_sc_hazard():
             self._sc_active_until = min(self.model.race_laps, lap + duration - 1)
             self._sc_current = SafetyCarPeriod(lap, self._sc_active_until, "SAFETY_CAR")
             self.safety_car_periods.append(self._sc_current)
@@ -445,12 +459,13 @@ class RaceSimulator:
         """Execute a planned stop, returning the total time loss in seconds."""
         _, new_compound = car.pending_stop  # type: ignore[misc]
         pace = self.model.pace[car.driver_id]
+        rng = self._pit_rng[car.driver_id]
 
         stationary = max(
             self.model.params.stationary_time_floor_s,
-            self.rng.normal(pace.pit_crew_mean_s, pace.pit_crew_sigma_s),
+            rng.normal(pace.pit_crew_mean_s, pace.pit_crew_sigma_s),
         )
-        if self.rng.random() < self.model.params.botched_stop_probability:
+        if rng.random() < self.model.params.botched_stop_probability:
             stationary += self.model.params.botched_stop_extra_s
             self._log(
                 lap,
@@ -513,6 +528,7 @@ class RaceSimulator:
         of its victim in elapsed time -- the standard lap-discretised
         representation of a completed move.
         """
+        rolls = dict(zip(self.cars, self._pass_rng.random(len(self.cars)), strict=True))
         if under_sc:
             return
 
@@ -537,7 +553,7 @@ class RaceSimulator:
             probability = self.model.overtake_probability(
                 advantage, self.model.pace[behind.driver_id].racecraft
             )
-            if self.rng.random() >= probability:
+            if rolls[behind.driver_id] >= probability:
                 continue
 
             # Complete the move.
@@ -589,8 +605,8 @@ class RaceSimulator:
 
                 # Draw every random number unconditionally to keep the stream
                 # position independent of race state (see module docstring).
-                noise = self.rng.normal(0.0, pace.consistency_sigma_s)
-                dnf_roll = self.rng.random()
+                noise = self._lap_rng.normal(0.0, pace.consistency_sigma_s)
+                dnf_roll = self._lap_rng.random()
 
                 if car.status != "RUNNING":
                     continue
@@ -648,8 +664,7 @@ class RaceSimulator:
 
             if under_sc:
                 self._bunch_field(lap)
-            else:
-                self._resolve_overtakes(lap, under_sc)
+            self._resolve_overtakes(lap, under_sc)
 
             self._record_lap(lap, under_sc)
 
@@ -769,6 +784,17 @@ class RaceSimulator:
         return results
 
 
+def default_stop_lap(race_laps: int, index: int) -> int:
+    """
+    The lap the `index`-th car pits on when nobody has chosen a strategy.
+
+    Around half distance, staggered so the field does not stop all at once, and
+    always before the final lap however short the race is.
+    """
+    mid = race_laps // 2
+    return min(race_laps - 1, max(min(8, mid), mid - 3 + (index % 7)))
+
+
 def default_entries(
     model: RaceModel,
     *,
@@ -783,11 +809,10 @@ def default_entries(
     """
     order = grid or model.driver_ids
     stop_laps = stop_laps or {}
-    mid = model.race_laps // 2
     entries: list[RaceEntry] = []
     for i, driver_id in enumerate(order):
         planned = stop_laps.get(
-            driver_id, [(max(8, mid - 3 + (i % 7)), "HARD")]
+            driver_id, [(default_stop_lap(model.race_laps, i), "HARD")]
         )
         entries.append(
             RaceEntry(

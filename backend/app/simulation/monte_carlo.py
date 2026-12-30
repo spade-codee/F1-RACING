@@ -86,6 +86,7 @@ class MonteCarloResult:
     dnf_probability: dict[str, float]
     position_distribution: dict[str, list[float]]  # index 0 = P1
     finishing_positions: np.ndarray  # (S, D) raw, for downstream analysis
+    finished: np.ndarray  # (S, D) bool, False where the car retired
     safety_car_rate: float
     mean_safety_car_laps: float
     model_summary: dict
@@ -241,7 +242,17 @@ class MonteCarloEngine:
         *,
         progress_callback=None,
         chunk_laps: int = 1,
+        pace_offsets_s: np.ndarray | None = None,
+        grid_slots: np.ndarray | None = None,
     ) -> MonteCarloResult:
+        """
+        Simulate the ensemble.
+
+        `pace_offsets_s` (S, D) shifts each car's lap time in each simulation,
+        and `grid_slots` (S, D) sets each starting position, counted from 0.
+        Left out, every race has the same pace and the grid is the plan order.
+        The season simulator uses both to vary form between races.
+        """
         model = self.model
         D = self.n_drivers
         S = int(n_simulations)
@@ -250,6 +261,9 @@ class MonteCarloEngine:
 
         base_pace = np.array(
             [model.pace[d].base_lap_time_s for d in self.driver_ids], dtype=float
+        )
+        base_pace = np.broadcast_to(
+            base_pace if pace_offsets_s is None else base_pace + pace_offsets_s, (S, D)
         )
         sigma = np.array(
             [model.pace[d].consistency_sigma_s for d in self.driver_ids], dtype=float
@@ -286,12 +300,12 @@ class MonteCarloEngine:
 
         # ---- race start ----------------------------------------------------
         p = model.params
-        grid_slots = np.arange(D, dtype=float)
-        grid_penalty = p.grid_position_time_penalty_s * grid_slots
+        slots = np.arange(D) if grid_slots is None else grid_slots
+        grid_penalty = np.broadcast_to(p.grid_position_time_penalty_s * slots, (S, D))
         start_draw = rng.normal(
             start_delta[None, :], p.start_performance_sigma_s, size=(S, D)
         )
-        cum_time += np.maximum(0.0, grid_penalty[None, :] + start_draw)
+        cum_time += np.maximum(0.0, grid_penalty + start_draw)
 
         # ---- safety car schedule ------------------------------------------
         # Hazard is spread over eligible laps only (neither the opening nor the
@@ -342,7 +356,7 @@ class MonteCarloEngine:
             age_idx = np.clip(tyre_age, 0, MAX_TYRE_AGE)
             tyre_delta = self._tyre_table[driver_idx[None, :], compound, age_idx]
 
-            lap_time = base_pace[None, :] + fuel_effect * fuel + tyre_delta - evolution
+            lap_time = base_pace + fuel_effect * fuel + tyre_delta - evolution
 
             # -- traffic ------------------------------------------------------
             order = np.argsort(cum_time, axis=1, kind="stable")
@@ -387,7 +401,7 @@ class MonteCarloEngine:
 
             # -- safety car pace ----------------------------------------------
             sc_lap_time = (
-                base_pace[None, :] + fuel_effect * fuel + tyre_delta - evolution
+                base_pace + fuel_effect * fuel + tyre_delta - evolution
             ) * p.safety_car_lap_time_multiplier
             lap_time = np.where(under_sc[:, None], sc_lap_time, lap_time)
 
@@ -427,7 +441,7 @@ class MonteCarloEngine:
 
             # -- overtaking (odd-even transposition) ---------------------------
             self._resolve_overtakes(
-                cum_time, compound, tyre_age, alive, under_sc, racecraft, lap, rng
+                cum_time, base_pace, compound, tyre_age, alive, under_sc, racecraft, rng
             )
 
             sc_remaining = np.maximum(0, sc_remaining - 1)
@@ -451,12 +465,12 @@ class MonteCarloEngine:
     def _resolve_overtakes(
         self,
         cum_time: np.ndarray,
+        base_pace: np.ndarray,
         compound: np.ndarray,
         tyre_age: np.ndarray,
         alive: np.ndarray,
         under_sc: np.ndarray,
         racecraft: np.ndarray,
-        lap: int,
         rng: np.random.Generator,
     ) -> None:
         """
@@ -474,9 +488,7 @@ class MonteCarloEngine:
         driver_idx = np.arange(D)
 
         age_idx = np.clip(tyre_age, 0, MAX_TYRE_AGE)
-        clean_pace = self._tyre_table[driver_idx[None, :], compound, age_idx] + np.array(
-            [self.model.pace[d].base_lap_time_s for d in self.driver_ids]
-        )[None, :]
+        clean_pace = self._tyre_table[driver_idx[None, :], compound, age_idx] + base_pace
 
         for phase in (0, 1):
             order = np.argsort(cum_time, axis=1, kind="stable")
@@ -536,7 +548,7 @@ class MonteCarloEngine:
         podium = (positions <= 3).mean(axis=0)
         top5 = (positions <= 5).mean(axis=0)
         top10 = (positions <= min(10, D)).mean(axis=0)
-        points = (positions <= min(10, D)).mean(axis=0)
+        points = ((positions <= 10) & alive).mean(axis=0)  # a retired car scores nothing
         dnf = (~alive).mean(axis=0)
 
         finished_time = np.where(alive, cum_time, np.nan)
@@ -573,6 +585,7 @@ class MonteCarloEngine:
             dnf_probability=per_driver(dnf),
             position_distribution=distribution,
             finishing_positions=positions,
+            finished=alive,
             safety_car_rate=float((sc_total_laps > 0).mean()),
             mean_safety_car_laps=float(sc_total_laps.mean()),
             model_summary=self.model.summary(),

@@ -195,7 +195,7 @@ Full detail in [docs/architecture.md](docs/architecture.md).
 
 **Backend** — Python 3.12+, FastAPI, Pydantic v2, NumPy, SQLAlchemy.
 
-**Frontend** — Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS,
+**Frontend** — Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS,
 Zustand.
 
 Two deliberate omissions:
